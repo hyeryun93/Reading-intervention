@@ -482,17 +482,6 @@ More weight to more accurate effect sizes
 Caused problems with analysis: some methods didn't handle weights properly
 
 
-
-
-
-
-
-
-
-
-
-
-
 ```{r}
 #Allow Y and N to have different effects 
 m1 <- lmer(yi ~ dialogic_reading + (1|study_id), read, weights = 1/vi)
@@ -527,21 +516,75 @@ exactRLRT(m1)
 
 
 
+추가 
+
+
+# Robust Variance Estimation
+The main reason is that multiple effect sizes come from the same study, so the effect sizes cannot be assumed to be independent.
+
+RVE is used because multiple effect sizes within the same study may be dependent, so study-level clustering is used to obtain inference that accounts for this dependence.
+
+```{r}
+install.packages("robumeta")
+```
+
+```{r}
+library(robumeta)
+
+rve1 <- robu(
+  yi ~ dialogic_reading,
+  read,
+  studynum = study_id,
+  var.eff.size = vi,
+  modelweights = "HIER")
+
+rve1
+```
+0.0442 
+This means the effect size for dialogic reading (Y) is estimated to be about 0.044 higher than for non-dialogic reading (N).
+The estimated direction favors Y, but the difference is very small.
+
+
+p-value = 0.685
+we fail to reject the null hypothesis; there is no statistically significant evidence of a difference between dialogic and non-dialogic reading.
+
++ CI = [-0.181, 0.270]
+
+
+
+```{r}
+rve2 <- robu(
+  yi ~ dialogic_reading + age + ses + experinmenter + duration,
+  read,
+  studynum = study_id,
+  var.eff.size = vi,
+  modelweights = "HIER"
+)
+
+rve2
+```
+
+
+
+# Multiple Imputation 또는 GAM
 
 
 
 
 
-$$
-\sum_i
-\frac{
-\left(yi_i-\widehat{yi}_i\right)^2
-}{
-vi_i
-}
-$$
 
-v goes in the denominator of the error term,= like dividing y minus y-bar squared by v.
-the model gives more weight to precise y values when estimating beta.
+
+
+
+# Model Comparison & Sensitivity Analysis
+
+
+ 
+
+
+
+
+
+
 
 
