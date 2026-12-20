@@ -1,0 +1,387 @@
+---
+title: "Dialogic vs. Non-Dialogic Reading: Meta-Analytic Analysis"
+output: html_document
+---
+
+# Research question
+
+After accounting for dependence among multiple effect sizes from the same study, does dialogic reading produce larger effects than non-dialogic reading? The dataset contains 316 effect sizes from 54 studies. The effect size is Hedges' g (`yi`), with sampling variance `vi`.
+
+This notebook preserves the original analysis code and object names. It follows the final course report and 17-slide presentation. The original code and model names are retained. Numerical results below are based on the final report and the supplied R console output; the notebook itself has not been independently rerun here.
+
+## Setup and packages
+
+```{r}
+library(lme4)
+library(pbkrtest)
+library(RLRsim)
+library(ggplot2)
+```
+
+```{r additional-package, message=FALSE}
+library(robumeta)
+```
+
+## Load data
+
+```{r}
+read <- read.csv(r"(C:\Users\hidy0\Desktop\consultation\reading.csv)")
+```
+
+## Data structure
+
+```{r}
+head(read)
+dim(read)
+str(read)
+```
+
+## Missing values
+
+```{r}
+colSums(is.na(read))
+```
+
+## Reading type and follow-up counts
+
+```{r}
+table(read$dialogic_reading, useNA = "ifany")
+table(read$follow_up, useNA = "ifany")
+```
+
+## Study clustering
+
+```{r} 
+summary(as.numeric(table(read$study_id)))
+```
+
+## Study-level effect-size plot
+
+```{r}
+ggplot(read, aes(x = factor(study_id), y = yi)) +
+  geom_jitter(width = 0.1, height = 0) + 
+  ylim(-2, 9)
+```
+
+Studies contribute different numbers of effect sizes, so observations within the same study may be dependent.
+
+## Effect-size and sampling-variance summaries
+
+```{r}
+range(read$yi)
+range(read$vi)
+
+summary(read$yi)
+summary(read$vi)
+```
+
+## Extreme effect sizes
+
+```{r}
+read[c(which.min(read$yi), which.max(read$yi)), ]
+```
+
+## Inspect selected effect-size IDs
+
+```{r}
+read[read$es_id %in% c(129, 58), ]
+```
+
+## Dialogic versus non-dialogic distributions
+
+```{r}
+tapply(read$yi, read$dialogic_reading, summary)
+
+boxplot(yi ~ dialogic_reading, read,
+        xlab = "dialogical reading",
+        ylab = "yi")
+```
+
+## Outcome measure distributions
+
+```{r}
+tapply(read$yi, read$measure, summary)
+
+boxplot(yi ~ measure, read,
+        xlab = "measure",
+        ylab = "yi")
+```
+
+## Reading type by outcome measure
+
+```{r}
+table(read$measure, read$dialogic_reading)
+```
+
+## Study and intervention characteristics
+
+```{r}
+table(read$age, read$dialogic_reading, useNA = "ifany")
+table(read$ses, read$dialogic_reading, useNA = "ifany")
+table(read$experimenter, read$dialogic_reading, useNA = "ifany")
+
+summary(read$duration)
+table(read$duration, useNA = "ifany")
+```
+
+The adjusted models include age, SES, experimenter, and duration because the two reading groups differ in their observed study characteristics.
+
+## Baseline mixed-effects models
+
+```{r}
+m1 <- lmer(yi ~ dialogic_reading + (1|study_id), read, weights = 1/vi)
+
+m0 <- lmer(yi ~ 1 + (1|study_id), read, weights = 1/vi)
+
+summary(m1)
+summary(m0)
+
+```
+
+## Kenward-Roger test and confidence intervals
+
+```{r}
+#whether Y–N difference is significant
+KRmodcomp(m1, m0)
+
+confint(m1, method = "Wald")
+```
+
+The final report gives an estimated Y-minus-N contrast of 0.083 (SE 0.098; Kenward-Roger p = 0.405; 95% CI [-0.109, 0.275]). These figures match the submitted report and the supplied R console output.
+
+## Adjusted mixed-effects models
+
+```{r}
+#model adjusting for study conditions
+mm1 <- lmer(yi ~ dialogic_reading+ age + ses + experimenter + duration + (1|study_id), read, weights = 1/vi)
+
+mm0 <- lmer(yi ~ age + ses + experimenter + duration + (1|study_id), read, weights = 1/vi)
+
+summary(mm1)
+summary(mm0)
+
+KRmodcomp(mm1,mm0)
+```
+
+The adjusted model is reported to give a contrast of 0.131 (SE 0.115; p = 0.267).
+
+**Methodological note:** The original likelihood-ratio calculation is retained for transparency. Comparing likelihoods across these model types using REML requires caution; the simulation-based check is shown separately below.
+
+## Original random-intercept likelihood-ratio check
+
+```{r}
+m_nostudy <- lm(yi ~ dialogic_reading, read, weights = 1/vi)
+
+rlrt <- 2*(as.numeric(logLik(m1)) - as.numeric(logLik(m_nostudy, REML=TRUE)))
+0.5*pchisq(rlrt, df =1 , lower.tail = FALSE)
+```
+
+## Simulation-based random-intercept comparison (from later original notes)
+
+```{r, warning=FALSE, message=FALSE}
+#Test Random intercept for each study
+set.seed(1) 
+
+m <- lm(yi ~ dialogic_reading, read, weights = 1/vi)
+
+lrt <- 2*(as.numeric(logLik(m1)) - as.numeric(logLik(m, REML = TRUE)))
+
+lrstat <- numeric(1000)
+
+#Simulate data without a shared study effect
+for (i in 1:1000) {
+  ry <- unlist(simulate(m))
+  null_i <- lm(ry ~ dialogic_reading, read, weights = 1/vi)
+  alt_i <- suppressWarnings(
+    lmer(ry ~ dialogic_reading + (1|study_id), read, weights = 1/vi)
+  )
+  lrstat[i] <- 2 * (logLik(alt_i) - logLik(null_i, REML = TRUE))
+}
+
+lrt
+mean(lrstat > lrt)
+```
+
+The original simulation produced a likelihood-ratio statistic of 46.97665 and an empirical p-value of 0 in 1,000 simulations. The supplied R console output shows this result; it has not been independently rerun here.
+
+The interaction is included in `ma` and omitted from `mb`.
+
+## Outcome-measure interaction
+
+```{r}
+# Model with the reading-type by outcome interaction
+ma <- lmer(yi ~ dialogic_reading * measure + (1|study_id), read, weights = 1/vi)
+# Model without the interaction
+mb <- lmer(yi ~ dialogic_reading + measure + (1|study_id), read, weights = 1/vi)
+
+KRmodcomp(ma, mb)
+```
+
+The final report gives p = 0.239 for the outcome-measure interaction.
+
+## Model diagnostics
+
+```{r}
+plot(fitted(m1), residuals(m1), xlab ="Fitted", ylab = "Residuals")
+abline(h=0)
+
+qqnorm(residuals(m1))
+qqline(residuals(m1))
+
+ranef(m1)
+```
+
+## Largest residuals
+
+```{r}
+r <- residuals(m1)
+
+read[order(abs(r), decreasing = TRUE)[1:10], c("es_id", "study_id", "yi", "vi")]
+```
+
+## Sensitivity: exclude effect sizes 129 and 58
+
+```{r}
+read_del1 <- subset(read, !(es_id %in% c(129, 58)))
+
+s1 <- lmer(yi ~ dialogic_reading + (1|study_id), read_del1, weights = 1/vi)
+s0 <- lmer(yi ~ 1 + (1|study_id), read_del1, weights = 1/vi)
+
+summary(s1)
+KRmodcomp(s1, s0)
+
+```
+
+## Sensitivity: additionally exclude Study 27
+
+```{r}
+read_del2 <- subset(read, !(es_id %in% c(129, 58)) & study_id != 27)
+
+ss1 <- lmer(yi ~ dialogic_reading + (1|study_id), read_del2, weights = 1/vi)
+ss0 <- lmer(yi ~ 1 + (1|study_id), read_del2, weights = 1/vi)
+
+summary(ss1)
+KRmodcomp(ss1, ss0)
+```
+
+## Sensitivity: additionally exclude Study 22
+
+```{r}
+read_del3 <- subset(read, !(es_id %in% c(129, 58)) & !(study_id %in% c(27, 22)))
+
+sss1 <- lmer(yi ~ dialogic_reading + (1|study_id), read_del3, weights = 1/vi)
+sss0 <- lmer(yi ~ 1 + (1|study_id), read_del3, weights = 1/vi)
+
+summary(sss1)
+KRmodcomp(sss1, sss0)
+```
+
+## Sensitivity: additionally exclude effect size 297
+
+```{r}
+read_del4 <- subset(read, !(es_id %in% c(129, 58, 297)) & !(study_id %in% c(27, 22)))
+
+t1 <- lmer(yi ~ dialogic_reading + (1|study_id), read_del4, weights = 1/vi)
+t0 <- lmer(yi ~ 1 + (1|study_id), read_del4, weights = 1/vi)
+
+summary(t1)
+KRmodcomp(t1, t0)
+```
+
+The original sequential sensitivity tests correspond to the reported p-values 0.405, 0.167, 0.108, 0.183, and 0.190. Exclusions are sensitivity checks, not proof that the records were incorrect.
+
+## Diagnostics after final exclusions (from later original notes)
+
+```{r}
+plot(fitted(t1), residuals(t1), xlab ="Fitted", ylab = "Residuals")
+abline(h=0)
+
+qqnorm(residuals(t1))
+qqline(residuals(t1), col = "blue")
+```
+
+## Follow-up analysis (from later original notes)
+
+```{r}
+#Identify studies with follow-up data
+unique(read$study_id[read$follow_up == "Y"])
+
+table(read$dialogic_reading, read$follow_up)
+```
+
+```{r}
+#whether effect sizes differ between post-test and follow-up
+m1 <- lmer(yi ~ dialogic_reading + (1|study_id), read, weights = 1/vi)
+read_f <- lmer(yi ~ dialogic_reading + follow_up + (1|study_id), read, weights = 1/vi)
+
+summary(read_f)
+
+fixef(m1)["dialogic_readingY"]
+fixef(read_f)["dialogic_readingY"]
+```
+
+```{r}
+KRmodcomp(read_f, m1)
+```
+
+```{r}
+#whether effect sizes change from post to follow-up 
+read_f1 <- lmer(yi ~ dialogic_reading * follow_up + (1|study_id), read, weights = 1/vi)
+
+summary(read_f1)
+
+#Test whether adding follow-up and interaction improves the model
+KRmodcomp(read_f1, m1)
+#test whether adding only the interaction improves the model  
+KRmodcomp(read_f1, read_f)
+```
+
+The report gives p = 0.912 for adding follow-up to the model. The interaction comparison is a separate question and should not be labeled as the same test.
+
+## Robust variance estimation (from later original notes)
+
+```{r}
+
+rve1 <- robu(
+  yi ~ dialogic_reading,
+  read,
+  studynum = study_id,
+  var.eff.size = vi,
+  modelweights = "HIER")
+
+rve1
+```
+
+```{r}
+rve2 <- robu(
+  yi ~ dialogic_reading + age + ses + experimenter + duration,
+  read,
+  studynum = study_id,
+  var.eff.size = vi,
+  modelweights = "HIER"
+)
+
+rve2
+```
+
+The report lists main RVE contrast 0.044 (SE 0.107, p = 0.685) and adjusted RVE contrast -0.005 (SE 0.114, p = 0.966). The adjusted model uses the dataset variable `experimenter`.
+
+## RVE outcome moderation and sensitivity checks
+
+The report mentions an RVE outcome interaction and repeated RVE fits after the same sequential exclusions. These analyses appear in the final report and the supplied R output. Their code is kept in a separate section because the first draft did not contain the complete implementation.
+
+```{r rve-additional-checks}
+rve_measure <- robu(yi ~ dialogic_reading * measure, read, studynum = study_id, var.eff.size = vi, modelweights = "HIER", small = TRUE)
+rve_measure
+
+rve_s1 <- robu(yi ~ dialogic_reading, read_del1, studynum = study_id, var.eff.size = vi, modelweights = "HIER", small = TRUE)
+rve_s2 <- robu(yi ~ dialogic_reading, read_del2, studynum = study_id, var.eff.size = vi, modelweights = "HIER", small = TRUE)
+rve_s3 <- robu(yi ~ dialogic_reading, read_del3, studynum = study_id, var.eff.size = vi, modelweights = "HIER", small = TRUE)
+rve_s4 <- robu(yi ~ dialogic_reading, read_del4, studynum = study_id, var.eff.size = vi, modelweights = "HIER", small = TRUE)
+list(rve_s1 = rve_s1, rve_s2 = rve_s2, rve_s3 = rve_s3, rve_s4 = rve_s4)
+```
+
+## Final interpretation
+
+Across the reported mixed-effects and RVE models, there was no clear statistical evidence that dialogic reading produced larger effects than non-dialogic reading. The result remained non-significant across the reported sensitivity analyses. This does not establish equivalence. The within-study dependence structure is not fully known, and some diagnostic issues remained after exclusions.
+
